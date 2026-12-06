@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # College Admission RAG Assistant
 
 An **Agentic RAG (Retrieval-Augmented Generation) chatbot** for college admissions, powered by:
@@ -221,3 +222,6 @@ ibmcloud cf push
 - **Mock mode**: if `WATSONX_API_KEY` is not set, the app returns mock responses — useful for UI development without watsonx access.
 - **Re-ingestion**: delete the `chroma_db/` directory and restart, or call `GET /api/ingest?force=true`.
 - **ChromaDB persistence in Code Engine**: the default setup uses an ephemeral container filesystem. For production, mount an IBM Cloud Object Storage bucket or use a managed vector DB.
+=======
+# College-Admission-Agent-using-RAG
+>>>>>>> 8b8546b672e78de9dbffe7ae1d0a5180218bc484
