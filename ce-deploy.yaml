@@ -1,0 +1,64 @@
+# IBM Cloud Code Engine deployment spec
+# Apply with: ibmcloud ce application create --from-file ce-deploy.yaml
+# (or use the equivalent CLI flags shown in README)
+
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: college-admission-rag
+  annotations:
+    serving.knative.dev/creator: ibm-cloud
+spec:
+  template:
+    metadata:
+      annotations:
+        # Scale to 0 when idle to save cost; max 3 for concurrency
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "3"
+    spec:
+      containerConcurrency: 10
+      timeoutSeconds: 120
+      containers:
+        - image: us.icr.io/YOUR_NAMESPACE/college-admission-rag:latest
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2"
+              memory: "2Gi"
+          env:
+            - name: WATSONX_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: watsonx-secrets
+                  key: api_key
+            - name: WATSONX_PROJECT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: watsonx-secrets
+                  key: project_id
+            - name: WATSONX_URL
+              value: "https://us-south.ml.cloud.ibm.com"
+            - name: GRANITE_MODEL_ID
+              value: "ibm/granite-13b-chat-v2"
+            - name: EMBEDDING_MODEL
+              value: "all-MiniLM-L6-v2"
+            - name: CHROMA_PERSIST_DIR
+              value: "/app/chroma_db"
+            - name: CHROMA_COLLECTION_NAME
+              value: "college_admission_docs"
+            - name: PDF_DATA_DIR
+              value: "/app/data"
+            - name: APP_ENV
+              value: "production"
+            - name: LOG_LEVEL
+              value: "INFO"
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
