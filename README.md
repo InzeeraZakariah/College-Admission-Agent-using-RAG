@@ -1,16 +1,15 @@
-<<<<<<< HEAD
 # College Admission RAG Assistant
 
 An **Agentic RAG (Retrieval-Augmented Generation) chatbot** for college admissions, powered by:
 
 | Layer | Technology |
 |---|---|
-| LLM | IBM Granite (`ibm/granite-13b-chat-v2`) via **watsonx.ai** |
+| LLM | IBM Granite (`ibm/granite-4-h-small`) via **watsonx.ai** |
 | Vector DB | **ChromaDB** (persistent, local/container) |
 | Embeddings | `all-MiniLM-L6-v2` (sentence-transformers, runs locally) |
 | Backend | **FastAPI** + Python 3.11 |
 | Frontend | Vanilla **HTML / CSS / JavaScript** |
-| Deployment | **IBM Cloud** (Code Engine or Cloud Foundry) |
+| Deployment | **IBM Cloud Code Engine** (Docker container) |
 
 ---
 
@@ -20,12 +19,12 @@ An **Agentic RAG (Retrieval-Augmented Generation) chatbot** for college admissio
 .
 ├── backend/
 │   ├── main.py           # FastAPI app + route handlers
-│   ├── rag_agent.py      # Agentic RAG orchestrator (Plan→Act→Observe→Answer)
+│   ├── rag_agent.py      # Agentic RAG orchestrator (Plan→Retrieve→Filter→Answer)
 │   ├── granite_llm.py    # IBM Granite via watsonx.ai SDK
 │   ├── vector_store.py   # ChromaDB wrapper (embed + search)
 │   ├── pdf_loader.py     # PDF parsing & chunking
 │   ├── ingest.py         # One-shot ingestion script
-│   ├── config.py         # Pydantic settings
+│   ├── config.py         # Pydantic settings (loaded from .env)
 │   └── requirements.txt
 ├── frontend/
 │   ├── index.html
@@ -39,7 +38,7 @@ An **Agentic RAG (Retrieval-Augmented Generation) chatbot** for college admissio
 │   └── faq.pdf
 ├── Dockerfile
 ├── .dockerignore
-├── manifest.yml          # IBM Cloud Foundry
+├── manifest.yml          # IBM Cloud Foundry (legacy)
 └── ce-deploy.yaml        # IBM Cloud Code Engine
 ```
 
@@ -49,49 +48,48 @@ An **Agentic RAG (Retrieval-Augmented Generation) chatbot** for college admissio
 
 - Python **3.11+**
 - An **IBM Cloud account** with a **watsonx.ai** project
-- IBM Cloud CLI (`ibmcloud`) + Code Engine plugin (`ibmcloud plugin install code-engine`)
+- IBM Cloud CLI + Code Engine plugin (for cloud deployment)
 - Docker (for container builds)
 
 ---
 
-## 2. Local Development Setup
+## 2. Local Development
 
-### 2.1 Clone & install
+### 2.1 Install dependencies
 
 ```bash
 cd backend
-python -m venv .venv
+python -m venv venv
+
 # Windows
-.venv\Scripts\activate
+venv\Scripts\activate
 # Linux / macOS
-source .venv/bin/activate
+source venv/bin/activate
 
 pip install -r requirements.txt
 ```
 
 ### 2.2 Configure credentials
 
-```bash
-cp .env.example .env
-# Edit .env and fill in:
-#   WATSONX_API_KEY=<your IBM Cloud API key>
-#   WATSONX_PROJECT_ID=<your watsonx project ID>
+Create `backend/.env`:
+
+```env
+WATSONX_API_KEY=your_ibm_cloud_api_key
+WATSONX_PROJECT_ID=your_watsonx_project_id
+WATSONX_URL=https://eu-de.ml.cloud.ibm.com
+GRANITE_MODEL_ID=ibm/granite-4-h-small
 ```
 
 **How to get watsonx credentials:**
 1. Log in at [cloud.ibm.com](https://cloud.ibm.com)
 2. Go to **Manage → Access (IAM) → API keys** → Create key
 3. Open [dataplatform.cloud.ibm.com](https://dataplatform.cloud.ibm.com) → Your project → **Manage → General** → copy Project ID
-4. Paste both values into `.env`
+4. Paste both values into `backend/.env`
 
-### 2.3 Ingest PDFs (optional – auto-runs on first API start)
+> **Region note:** Use `eu-de.ml.cloud.ibm.com` for Frankfurt. Use `us-south.ml.cloud.ibm.com` for Dallas.  
+> Run `ibmcloud ce application list` to confirm your region.
 
-```bash
-cd backend
-python ingest.py
-```
-
-### 2.4 Start the server
+### 2.3 Start the server
 
 ```bash
 cd backend
@@ -99,7 +97,16 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 Open **http://localhost:8000** in your browser.  
-The frontend is served directly by FastAPI from the `frontend/` directory.
+PDFs are ingested automatically on first startup.
+
+### 2.4 Manual re-ingestion (optional)
+
+```bash
+cd backend
+python ingest.py
+# or via API:
+curl -X POST http://localhost:8000/api/ingest?force=true
+```
 
 ---
 
@@ -109,19 +116,19 @@ The frontend is served directly by FastAPI from the `frontend/` directory.
 User question
       │
       ▼
-  [1] PLAN  — classify topic (fees / scholarship / hostel / admission / faq)
+  [1] ROUTE  — keyword router maps question to topic (fees / scholarship / hostel / admission / faq)
       │
       ▼
-  [2] ACT   — similarity search in ChromaDB (top-6 chunks)
+  [2] RETRIEVE — filtered vector search in ChromaDB (top-8 chunks, cosine distance)
       │
       ▼
-  [3] OBSERVE — re-rank: boost source-matched chunks, filter by cosine distance
+  [3] FILTER — drop chunks with distance > 0.82 (irrelevant noise)
       │
       ▼
-  [4] ANSWER — Granite generates answer from ranked context + history
+  [4] ANSWER — IBM Granite generates answer from ranked context + conversation history
       │
       ▼
-  Response + source citations
+  Response
 ```
 
 ---
@@ -131,14 +138,14 @@ User question
 | Method | Path | Description |
 |---|---|---|
 | `POST` | `/api/chat` | Send a question, get an answer |
-| `GET`  | `/api/health` | Liveness probe |
-| `GET`  | `/api/ingest?force=true` | Re-trigger PDF ingestion |
-| `GET`  | `/api/sources` | List available document sources |
+| `GET`  | `/api/health` | Liveness probe + doc count |
+| `POST` | `/api/ingest?force=true` | Re-trigger PDF ingestion (admin) |
+| `GET`  | `/api/sources` | List ingested document sources |
 
 **Chat request body:**
 ```json
 {
-  "question": "What are the tuition fees?",
+  "question": "What courses are available?",
   "history": [
     {"role": "user",      "content": "Tell me about scholarships."},
     {"role": "assistant", "content": "There are merit and need-based…"}
@@ -146,58 +153,109 @@ User question
 }
 ```
 
+**Chat response body:**
+```json
+{
+  "answer": "ABC College offers B.E. CSE, B.Tech AI&DS, B.E. ECE and B.E. Mechanical Engineering.",
+  "sources": [{"source": "admission", "page": 2}],
+  "reasoning": "Topic sources: ['admission'] | Retrieved 8 chunks. | 7 chunks within distance 0.82."
+}
+```
+
 ---
 
-## 5. IBM Cloud Deployment
+## 5. IBM Cloud Deployment (Code Engine)
 
-### Option A — Code Engine (Recommended, serverless)
+### 5.1 Install CLI tools
 
 ```bash
-# 1. Login
-ibmcloud login --sso
-ibmcloud target -g Default
+# IBM Cloud CLI
+# Download from: https://cloud.ibm.com/docs/cli
 
-# 2. Build & push image to IBM Container Registry
+# Code Engine plugin
+ibmcloud plugin install code-engine
+
+# Container Registry plugin
+ibmcloud plugin install container-registry
+```
+
+### 5.2 Login & target your region
+
+```bash
+ibmcloud login --sso
+ibmcloud target -g Default -r eu-de
+```
+
+### 5.3 Build & push image to IBM Container Registry
+
+```bash
+# Login to registry
 ibmcloud cr login
+ibmcloud cr region-set eu-de
+
+# Create a namespace (once only)
 ibmcloud cr namespace-add my-rag-ns
 
-docker build -t us.icr.io/my-rag-ns/college-admission-rag:latest .
-docker push  us.icr.io/my-rag-ns/college-admission-rag:latest
+# Build and push
+docker build -t de.icr.io/my-rag-ns/college-admission-rag:latest .
+docker push  de.icr.io/my-rag-ns/college-admission-rag:latest
+```
 
-# 3. Create Code Engine project
+### 5.4 Create Code Engine project & secrets
+
+```bash
+# Create project (once only)
 ibmcloud ce project create --name rag-chatbot
+ibmcloud ce project select --name rag-chatbot
 
-# 4. Store secrets
+# Store watsonx credentials as a secret
 ibmcloud ce secret create --name watsonx-secrets \
-  --from-literal api_key=YOUR_API_KEY \
-  --from-literal project_id=YOUR_PROJECT_ID
+  --from-literal api_key=YOUR_WATSONX_API_KEY \
+  --from-literal project_id=YOUR_WATSONX_PROJECT_ID
 
-# 5. Deploy
+# Allow Code Engine to pull from your registry
+ibmcloud ce registry create --name icr-secret \
+  --server de.icr.io \
+  --username iamapikey \
+  --password YOUR_IBM_CLOUD_API_KEY
+```
+
+### 5.5 Deploy the application
+
+```bash
 ibmcloud ce application create \
   --name college-admission-rag \
-  --image us.icr.io/my-rag-ns/college-admission-rag:latest \
+  --image de.icr.io/my-rag-ns/college-admission-rag:latest \
   --registry-secret icr-secret \
   --port 8080 \
-  --cpu 1 --memory 2G \
-  --min-scale 0 --max-scale 3 \
-  --env WATSONX_API_KEY=$(ibmcloud ce secret get --name watsonx-secrets -o jsonpath='{.data.api_key}') \
-  --env WATSONX_PROJECT_ID=$(ibmcloud ce secret get --name watsonx-secrets -o jsonpath='{.data.project_id}') \
-  --env WATSONX_URL=https://us-south.ml.cloud.ibm.com \
-  --env GRANITE_MODEL_ID=ibm/granite-13b-chat-v2 \
+  --cpu 1 \
+  --memory 2G \
+  --min-scale 0 \
+  --max-scale 3 \
+  --env WATSONX_API_KEY=YOUR_WATSONX_API_KEY \
+  --env WATSONX_PROJECT_ID=YOUR_WATSONX_PROJECT_ID \
+  --env WATSONX_URL=https://eu-de.ml.cloud.ibm.com \
+  --env GRANITE_MODEL_ID=ibm/granite-4-h-small \
   --env PDF_DATA_DIR=/app/data \
-  --env CHROMA_PERSIST_DIR=/app/chroma_db
+  --env CHROMA_PERSIST_DIR=/app/chroma_db \
+  --env APP_ENV=production
+```
 
-# 6. Get the URL
+### 5.6 Get the live URL
+
+```bash
 ibmcloud ce application get --name college-admission-rag --output url
 ```
 
-### Option B — Cloud Foundry
+### 5.7 Update after code changes
 
 ```bash
-ibmcloud login --sso
-ibmcloud target --cf
-# Edit manifest.yml with your credentials, then:
-ibmcloud cf push
+docker build -t de.icr.io/my-rag-ns/college-admission-rag:latest .
+docker push  de.icr.io/my-rag-ns/college-admission-rag:latest
+
+ibmcloud ce application update \
+  --name college-admission-rag \
+  --image de.icr.io/my-rag-ns/college-admission-rag:latest
 ```
 
 ---
@@ -208,20 +266,22 @@ ibmcloud cf push
 |---|---|---|
 | `WATSONX_API_KEY` | *(required)* | IBM Cloud API key |
 | `WATSONX_PROJECT_ID` | *(required)* | watsonx.ai project ID |
-| `WATSONX_URL` | `https://us-south.ml.cloud.ibm.com` | watsonx endpoint |
-| `GRANITE_MODEL_ID` | `ibm/granite-13b-chat-v2` | Granite model |
-| `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Local embedding model |
+| `WATSONX_URL` | `https://eu-de.ml.cloud.ibm.com` | watsonx regional endpoint |
+| `GRANITE_MODEL_ID` | `ibm/granite-4-h-small` | Granite model ID |
+| `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Local sentence-transformer model |
 | `CHROMA_PERSIST_DIR` | `./chroma_db` | ChromaDB storage path |
-| `PDF_DATA_DIR` | `../data` | Path to PDF files |
-| `LOG_LEVEL` | `INFO` | Logging level |
+| `CHROMA_COLLECTION_NAME` | `college_admission_docs` | ChromaDB collection name |
+| `PDF_DATA_DIR` | `../data` | Path to PDF source files |
+| `APP_ENV` | `development` | Set to `production` when deploying |
+| `LOG_LEVEL` | `INFO` | Logging verbosity |
+| `ADMIN_KEY` | *(empty)* | Optional key to protect `/api/ingest` |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
 
 ---
 
 ## 7. Notes
 
-- **Mock mode**: if `WATSONX_API_KEY` is not set, the app returns mock responses — useful for UI development without watsonx access.
-- **Re-ingestion**: delete the `chroma_db/` directory and restart, or call `GET /api/ingest?force=true`.
-- **ChromaDB persistence in Code Engine**: the default setup uses an ephemeral container filesystem. For production, mount an IBM Cloud Object Storage bucket or use a managed vector DB.
-=======
-# College-Admission-Agent-using-RAG
->>>>>>> 8b8546b672e78de9dbffe7ae1d0a5180218bc484
+- **Mock mode:** if `WATSONX_API_KEY` / `WATSONX_PROJECT_ID` are missing, the app returns mock responses — useful for UI development without watsonx access.
+- **ChromaDB in Code Engine:** the default setup uses an ephemeral container filesystem. For production, pre-build the `chroma_db/` directory into the Docker image (already done via `COPY data/` + auto-ingest on startup) or mount IBM Cloud Object Storage.
+- **Re-ingestion:** delete the `chroma_db/` directory and restart, or `POST /api/ingest?force=true`.
+- **Cold starts:** Code Engine with `--min-scale 0` will have a ~30 s cold start on the first request. Set `--min-scale 1` to keep one instance warm.
