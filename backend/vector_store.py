@@ -1,14 +1,15 @@
 """
 vector_store.py – ChromaDB wrapper.
 Handles embedding, ingestion, filtered similarity search and source listing.
-Embeddings come from sentence-transformers, run locally.
+Embeddings use Chroma's built-in ONNX build of all-MiniLM-L6-v2 (no PyTorch,
+so it fits in ~512 MB of RAM).
 """
 import logging
 from typing import Any, Dict, List, Optional
 
 import chromadb
 from chromadb.config import Settings as ChromaSettings
-from sentence_transformers import SentenceTransformer
+from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 
 from config import get_settings
 
@@ -17,15 +18,25 @@ settings = get_settings()
 
 _chroma_client: Optional[chromadb.PersistentClient] = None
 _collection: Optional[chromadb.Collection] = None
-_embedder: Optional[SentenceTransformer] = None
+_embedder = None
 
 
-def _get_embedder() -> SentenceTransformer:
+def _get_embedder():
     global _embedder
     if _embedder is None:
-        logger.info("Loading embedding model: %s", settings.embedding_model)
-        _embedder = SentenceTransformer(settings.embedding_model)
+        logger.info("Loading ONNX embedding model (all-MiniLM-L6-v2)")
+        _embedder = DefaultEmbeddingFunction()
     return _embedder
+
+
+def _embed(texts: List[str], batch_size: int = 16) -> List[List[float]]:
+    """Embed texts in small batches to keep peak memory low."""
+    ef = _get_embedder()
+    out: List[List[float]] = []
+    for i in range(0, len(texts), batch_size):
+        for v in ef(texts[i : i + batch_size]):
+            out.append(v.tolist() if hasattr(v, "tolist") else list(v))
+    return out
 
 
 def _get_collection() -> chromadb.Collection:
@@ -78,11 +89,10 @@ def ingest_chunks(chunks: List[Dict[str, Any]]) -> None:
     if not chunks:
         return
     collection = _get_collection()
-    embedder = _get_embedder()
 
     texts = [c["text"] for c in chunks]
     logger.info("Embedding %d chunks…", len(texts))
-    embeddings = embedder.encode(texts, batch_size=64, show_progress_bar=False).tolist()
+    embeddings = _embed(texts)
 
     ids = [f"{c['source']}_p{c['page']}_c{c['chunk_index']}" for c in chunks]
     metadatas = [
@@ -115,8 +125,7 @@ def similarity_search(
     if total == 0:
         return []
 
-    embedder = _get_embedder()
-    query_embedding = embedder.encode([query]).tolist()
+    query_embedding = _embed([query])
 
     kwargs: Dict[str, Any] = {}
     if sources:
