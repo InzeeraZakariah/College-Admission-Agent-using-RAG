@@ -1,18 +1,21 @@
 """
 ingest.py – One-shot script to load PDFs and populate ChromaDB.
-Run once before starting the API server:
-    python ingest.py
+
+    python ingest.py            # ingest only if the collection is empty
+    python ingest.py --force    # wipe the collection and re-ingest
+
+Stop the uvicorn server first when using --force (both open the same Chroma folder).
 """
+import argparse
 import logging
 import sys
 from pathlib import Path
 
-# Ensure backend package root is on sys.path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from config import get_settings
 from pdf_loader import load_pdfs
-from vector_store import ingest_chunks, collection_is_populated
+from vector_store import collection_is_populated, ingest_chunks, reset_collection
 
 logging.basicConfig(
     level=logging.INFO,
@@ -21,26 +24,27 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def main():
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--force", action="store_true", help="wipe and re-ingest")
+    args = parser.parse_args()
+
     settings = get_settings()
 
-    if collection_is_populated():
-        logger.info(
-            "ChromaDB collection '%s' already populated. "
-            "Delete the '%s' directory to re-ingest.",
-            settings.chroma_collection_name,
-            settings.chroma_persist_dir,
-        )
+    if collection_is_populated() and not args.force:
+        logger.info("Collection '%s' already populated. Use --force to rebuild.", settings.chroma_collection_name)
         return
 
-    logger.info("Starting PDF ingestion from: %s", settings.pdf_data_dir)
+    logger.info("Loading PDFs from: %s", settings.pdf_data_dir)
     chunks = load_pdfs(settings.pdf_data_dir)
-
     if not chunks:
         logger.error("No chunks extracted. Check that PDFs exist in %s", settings.pdf_data_dir)
         sys.exit(1)
 
-    logger.info("Ingesting %d chunks into ChromaDB…", len(chunks))
+    if args.force:
+        reset_collection()
+
+    logger.info("Ingesting %d chunks…", len(chunks))
     ingest_chunks(chunks)
     logger.info("✓ Ingestion complete.")
 
