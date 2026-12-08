@@ -1,43 +1,31 @@
-# 🎓 College Admission RAG Assistant
+# 🎓 College Admission Agent using RAG
 
-An **Agentic RAG (Retrieval-Augmented Generation) chatbot** that answers questions about admissions, fees, scholarships, hostel facilities and FAQs, using only the college's official PDF documents, with source citations for every answer.
+<img width="1906" height="905" alt="Screenshot 2026-12-08 113557" src="https://github.com/user-attachments/assets/4b12852f-de9f-4ab5-87db-7e07d10804e1" />
+
+
+An **Agentic RAG (Retrieval-Augmented Generation) chatbot** that answers questions about admissions, fees, scholarships, hostel facilities and FAQs from the college's PDF documents, with source citations. Developed with the help of **IBM Bob**.
 
 | Layer | Technology |
 |---|---|
-| LLM | IBM Granite (`ibm/granite-4-h-small` by default) via **watsonx.ai** |
-| Vector DB | **ChromaDB** (persistent, local or in-container) |
-| Embeddings | `all-MiniLM-L6-v2` (sentence-transformers, runs locally, no API cost) |
+| LLM | IBM Granite (`ibm/granite-4-h-small`) via **watsonx.ai** |
+| Vector DB | **ChromaDB** |
+| Embeddings | `all-MiniLM-L6-v2` (sentence-transformers, runs inside the app) |
 | Backend | **FastAPI** + Python 3.11 |
 | Frontend | Vanilla **HTML / CSS / JavaScript** |
-| Deployment | **IBM Cloud Code Engine** (Docker container) |
-
----
-
-## Table of contents
-
-1. [Features](#features)
-2. [Project structure](#project-structure)
-3. [Prerequisites](#1-prerequisites)
-4. [Local development](#2-local-development)
-5. [How the RAG pipeline works](#3-how-the-rag-pipeline-works)
-6. [API reference](#4-api-reference)
-7. [IBM Cloud deployment](#5-ibm-cloud-deployment-code-engine)
-8. [Environment variables](#6-environment-variables)
-9. [Security](#7-security)
-10. [Troubleshooting](#8-troubleshooting)
-11. [Notes and limitations](#9-notes-and-limitations)
+| Development tool | **IBM Bob** (AI development assistant) |
+| Deployment | **Render** (Docker web service) |
 
 ---
 
 ## Features
 
-- **Grounded answers**: responses come only from the ingested PDFs, and the bot says so when it doesn't know.
-- **Source citations**: every answer lists the document and page it came from, with a details popup.
-- **Topic routing**: a keyword router restricts search to the relevant document (fees, scholarship, hostel, admission, FAQ) before falling back to a full search.
-- **Follow-up aware**: short follow-ups such as "what about hostel?" are expanded using the previous question.
-- **Conversation history**: the last turns are passed to the model for context.
+- **Grounded answers**: the model is instructed to answer from the ingested PDFs and to say when it doesn't know.
+- **Source citations**: answers list the document and page, with a details popup.
+- **Topic routing**: a keyword router searches the relevant document first, then falls back to a full search.
+- **Follow-up aware**: short follow-ups are expanded using the previous question.
+- **Conversation history**: recent turns are passed to the model.
 - **Auto-ingestion**: PDFs are chunked and embedded on first startup.
-- **Mock mode**: runs without watsonx credentials, which is useful for UI work.
+- **Mock mode**: runs without watsonx credentials for UI work.
 - **Responsive UI**: collapsible sidebar, quick-topic buttons, typing indicator, mobile layout.
 
 ---
@@ -48,14 +36,14 @@ An **Agentic RAG (Retrieval-Augmented Generation) chatbot** that answers questio
 .
 ├── backend/
 │   ├── main.py           # FastAPI app + route handlers
-│   ├── rag_agent.py      # RAG orchestrator (Route → Retrieve → Filter → Answer)
-│   ├── granite_llm.py    # IBM Granite via the watsonx.ai SDK
-│   ├── vector_store.py   # ChromaDB wrapper (embed, search, list sources)
-│   ├── pdf_loader.py     # PDF parsing & line-aware chunking
-│   ├── ingest.py         # One-shot ingestion script (supports --force)
-│   ├── config.py         # Pydantic settings (loaded from .env)
+│   ├── rag_agent.py      # RAG orchestrator
+│   ├── granite_llm.py    # IBM Granite via watsonx.ai SDK
+│   ├── vector_store.py   # ChromaDB wrapper
+│   ├── pdf_loader.py     # PDF parsing and chunking
+│   ├── ingest.py         # Ingestion script (--force)
+│   ├── config.py         # Settings loaded from .env
 │   ├── requirements.txt
-│   └── .env.example      # Template for your credentials
+│   └── .env.example
 ├── frontend/
 │   ├── index.html
 │   ├── style.css
@@ -67,47 +55,34 @@ An **Agentic RAG (Retrieval-Augmented Generation) chatbot** that answers questio
 │   ├── hostel.pdf
 │   └── faq.pdf
 ├── Dockerfile
-├── .dockerignore
-├── manifest.yml          # IBM Cloud Foundry (legacy)
-└── ce-deploy.yaml        # IBM Cloud Code Engine
+└── .dockerignore
 ```
 
-> **File names matter.** The topic router matches on the PDF file name without the extension (`fees`, `scholarship`, `hostel`, `admission`, `faq`). If you rename a PDF, update `TOPIC_MAP` in `rag_agent.py`.
+> The topic router matches PDF file names. If you rename a PDF, update `TOPIC_MAP` in `rag_agent.py`.
 
 ---
 
 ## 1. Prerequisites
 
-- Python **3.11+**
-- An **IBM Cloud account** with a **watsonx.ai** project that has a **watsonx.ai Runtime** service associated with it
-- IBM Cloud CLI + Code Engine plugin (for cloud deployment)
-- Docker (for container builds)
+- Python 3.11+
+- IBM Cloud account with a watsonx.ai project and an associated watsonx.ai Runtime service
+- GitHub account and Render account
+- Docker (optional, for local container testing)
 
 ---
 
 ## 2. Local development
 
-### 2.1 Install dependencies
-
 ```bash
 cd backend
 python -m venv venv
-
-# Windows
-venv\Scripts\activate
-# Linux / macOS
-source venv/bin/activate
-
+venv\Scripts\activate          # Windows
+source venv/bin/activate       # Linux / macOS
 pip install -r requirements.txt
+cp .env.example .env           # Windows: copy .env.example .env
 ```
 
-### 2.2 Configure credentials
-
-Copy the template and fill it in:
-
-```bash
-cp .env.example .env     # Windows: copy .env.example .env
-```
+Fill in `backend/.env` (no quotes, no spaces around `=`):
 
 ```env
 WATSONX_API_KEY=your_ibm_cloud_api_key
@@ -116,58 +91,27 @@ WATSONX_URL=https://eu-de.ml.cloud.ibm.com
 GRANITE_MODEL_ID=ibm/granite-4-h-small
 ```
 
-Use no quotes and no spaces around `=`. The file lives in `backend/`, next to `config.py`.
+- **API key:** IBM Cloud → Manage → Access (IAM) → API keys.
+- **Project ID:** watsonx project → Manage → General.
+- **Region URL:** must match the region of your project and Runtime instance, for example `us-south`, `eu-de`, `eu-gb`, `jp-tok` or `au-syd` in `https://<region>.ml.cloud.ibm.com`.
+- **Model ID:** check availability in Prompt Lab for your region.
 
-**Where to find each value**
-
-| Value | Where |
-|---|---|
-| API key | [cloud.ibm.com](https://cloud.ibm.com) → **Manage → Access (IAM) → API keys → Create**. Copy it immediately, it is shown only once. |
-| Project ID | Your watsonx project → **Manage → General → Project ID**. |
-| Region URL | Must match the region of your watsonx.ai Runtime instance (table below). |
-| Model ID | watsonx **Prompt Lab → model dropdown → View all foundation models**. Available models differ by region. |
-
-| Region | `WATSONX_URL` | watsonx site |
-|---|---|---|
-| Dallas | `https://us-south.ml.cloud.ibm.com` | `dataplatform.cloud.ibm.com` |
-| Frankfurt | `https://eu-de.ml.cloud.ibm.com` | `eu-de.dataplatform.cloud.ibm.com` |
-| London | `https://eu-gb.ml.cloud.ibm.com` | `eu-gb.dataplatform.cloud.ibm.com` |
-| Tokyo | `https://jp-tok.ml.cloud.ibm.com` | `jp-tok.dataplatform.cloud.ibm.com` |
-| Sydney | `https://au-syd.ml.cloud.ibm.com` | `au-syd.dataplatform.cloud.ibm.com` |
-
-> **Important:** the Runtime instance, the watsonx project and `WATSONX_URL` must all be in the **same region**. A mismatch causes `403 … not associated with a WML instance`.
-
-You can list the models your region offers (no login needed):
-
-```
-https://<region>.ml.cloud.ibm.com/ml/v1/foundation_model_specs?version=2024-06-24&filters=function_text_generation
-```
-
-### 2.3 Start the server
+Start the server:
 
 ```bash
-cd backend
 python main.py
 # or
 uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Open **http://localhost:8000**. PDFs are ingested automatically on first startup.
+Open http://localhost:8000. Use this FastAPI page, not `index.html` opened directly.
 
-> Always use the page served by FastAPI. Opening `index.html` from a file or a static server (for example `python -m http.server`) breaks the API calls.
-
-### 2.4 Manual re-ingestion
+Re-ingest after changing PDFs, chunking settings or the embedding model:
 
 ```bash
-cd backend
 python ingest.py            # only if the collection is empty
 python ingest.py --force    # wipe and rebuild (stop the server first)
-
-# or via the API (while the server is running):
-curl -X POST "http://localhost:8000/api/ingest?force=true"
 ```
-
-Re-ingest whenever you change the PDFs, the chunking settings or `EMBEDDING_MODEL`.
 
 ---
 
@@ -175,23 +119,16 @@ Re-ingest whenever you change the PDFs, the chunking settings or `EMBEDDING_MODE
 
 ```mermaid
 flowchart TD
-    Q[User question + history] --> C[1. Contextualize<br/>expand short follow-ups]
-    C --> R[2. Route<br/>keyword → topic sources]
-    R --> S[3. Retrieve<br/>filtered vector search in ChromaDB]
-    S --> F[4. Filter<br/>drop chunks above distance threshold]
-    F -->|no relevant chunks| N[Fallback: 'I don't have that information']
-    F -->|chunks found| G[5. Answer<br/>IBM Granite with context + history]
-    G --> A[Answer + source citations]
-    N --> A
+    Q[Question + history] --> C[1. Contextualize follow-ups]
+    C --> R[2. Route by keyword]
+    R --> S[3. Retrieve from ChromaDB]
+    S --> F[4. Filter by distance]
+    F -->|no relevant chunks| N[Fallback: no information]
+    F -->|chunks found| G[5. IBM Granite answers]
+    G --> A[Answer + citations]
 ```
 
-1. **Contextualize**: short follow-ups are combined with the previous user question for retrieval.
-2. **Route**: keywords map the question to one or more source documents.
-3. **Retrieve**: top-k chunks by cosine distance, restricted to the routed sources, with an unfiltered fallback if too few are found.
-4. **Filter**: chunks with a distance above the threshold (default `0.82`) are dropped as noise.
-5. **Answer**: Granite answers from the remaining chunks and recent conversation history, and cites sources.
-
-Tunable constants (top-k, distance threshold, topic keywords) are at the top of `rag_agent.py`. Chunk size and overlap are in `pdf_loader.py`.
+Retrieval retries without the topic filter if too few chunks are found. Chunks with a cosine distance above `0.82` are dropped. Tune these in `rag_agent.py`; chunk size and overlap are in `pdf_loader.py`.
 
 ---
 
@@ -199,143 +136,52 @@ Tunable constants (top-k, distance threshold, topic keywords) are at the top of 
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/chat` | Send a question, get an answer |
-| `GET`  | `/api/health` | Liveness probe, model ID and document count |
-| `POST` | `/api/ingest?force=true` | Re-trigger PDF ingestion (admin) |
-| `GET`  | `/api/sources` | List ingested document sources |
+| `POST` | `/api/chat` | Ask a question |
+| `GET` | `/api/health` | Health, model ID and document count |
+| `POST` | `/api/ingest?force=true` | Re-ingest PDFs (admin) |
+| `GET` | `/api/sources` | List ingested sources |
 
-Interactive docs are available at **`/docs`** (Swagger UI) while the server is running.
+Swagger UI is at `/docs`.
 
-**Chat request**
-```json
-{
-  "question": "What courses are available?",
-  "history": [
-    {"role": "user",      "content": "Tell me about scholarships."},
-    {"role": "assistant", "content": "There are merit and need-based…"}
-  ]
-}
-```
-
-Limits: `question` up to 2000 characters, `history` up to 20 messages of 4000 characters each.
-
-**Chat response**
-```json
-{
-  "answer": "ABC College offers B.E. CSE, B.Tech AI&DS, B.E. ECE and B.E. Mechanical Engineering.",
-  "sources": [{"source": "admission", "page": 2}],
-  "reasoning": "Topic sources: ['admission'] | Retrieved 8 chunks. | 7 chunks within distance 0.82."
-}
-```
-
-**Admin route (ingest)**
-```bash
-curl -X POST "https://YOUR_APP_URL/api/ingest?force=true" -H "X-API-Key: YOUR_ADMIN_KEY"
-```
-
-**Quick test**
 ```bash
 curl -X POST http://localhost:8000/api/chat \
   -H "Content-Type: application/json" \
   -d '{"question":"What scholarships are available?","history":[]}'
 ```
 
+The response contains `answer`, `sources` and `reasoning`. Limits: question up to 2000 characters; history up to 20 messages of 4000 characters each.
+
 ---
 
-## 5. IBM Cloud deployment (Code Engine)
+## 5. Deployment on Render
 
-### 5.1 Install CLI tools
+1. Push the project to GitHub. Do not commit `.env` or `chroma_db/`.
+2. In the Render Dashboard, choose **New → Web Service** and connect the repository.
+3. Select **Docker** as the language/runtime. Render builds from the `Dockerfile`.
+4. Choose a region and an instance type.
+5. Add these environment variables:
 
-```bash
-# IBM Cloud CLI: https://cloud.ibm.com/docs/cli
-ibmcloud plugin install code-engine
-ibmcloud plugin install container-registry
-```
+| Key | Value |
+|---|---|
+| `WATSONX_API_KEY` | your API key |
+| `WATSONX_PROJECT_ID` | your project ID |
+| `WATSONX_URL` | your watsonx region URL |
+| `GRANITE_MODEL_ID` | `ibm/granite-4-h-small` |
+| `ADMIN_KEY` | a long random string |
+| `APP_ENV` | `production` |
+| `PDF_DATA_DIR` | `/app/data` |
+| `CHROMA_PERSIST_DIR` | `/app/chroma_db` |
+| `PORT` | the port your Dockerfile's uvicorn command uses (e.g. `8080`) |
 
-### 5.2 Log in and target your region
+6. Set the **Health Check Path** to `/api/health`.
+7. Deploy. The app is served at your `https://<service-name>.onrender.com` URL.
 
-```bash
-ibmcloud login --sso
-ibmcloud target -g Default -r eu-de
-ibmcloud target            # confirm account, group and region
-```
+With auto-deploy enabled, pushing to the linked branch redeploys the app. Build and runtime logs are under **Logs**.
 
-### 5.3 Build and push the image
-
-```bash
-ibmcloud cr login
-ibmcloud cr region-set eu-de
-ibmcloud cr namespace-add my-rag-ns          # once only
-
-docker build -t de.icr.io/my-rag-ns/college-admission-rag:latest .
-docker push  de.icr.io/my-rag-ns/college-admission-rag:latest
-```
-
-### 5.4 Create the Code Engine project, secrets and registry access
-
-```bash
-ibmcloud ce project create --name rag-chatbot      # once only
-ibmcloud ce project select --name rag-chatbot
-
-# Credentials as a secret. The keys become environment variable names.
-ibmcloud ce secret create --name watsonx-secrets \
-  --from-literal WATSONX_API_KEY=YOUR_WATSONX_API_KEY \
-  --from-literal WATSONX_PROJECT_ID=YOUR_WATSONX_PROJECT_ID \
-  --from-literal ADMIN_KEY=A_LONG_RANDOM_STRING
-
-# Let Code Engine pull from your registry
-ibmcloud ce registry create --name icr-secret \
-  --server de.icr.io \
-  --username iamapikey \
-  --password YOUR_IBM_CLOUD_API_KEY
-```
-
-### 5.5 Deploy
-
-```bash
-ibmcloud ce application create \
-  --name college-admission-rag \
-  --image de.icr.io/my-rag-ns/college-admission-rag:latest \
-  --registry-secret icr-secret \
-  --env-from-secret watsonx-secrets \
-  --port 8080 \
-  --cpu 1 \
-  --memory 2G \
-  --min-scale 0 \
-  --max-scale 3 \
-  --env WATSONX_URL=https://eu-de.ml.cloud.ibm.com \
-  --env GRANITE_MODEL_ID=ibm/granite-4-h-small \
-  --env PDF_DATA_DIR=/app/data \
-  --env CHROMA_PERSIST_DIR=/app/chroma_db \
-  --env APP_ENV=production
-```
-
-> `--port` must match the port your `Dockerfile` starts uvicorn on. Locally the app uses 8000, so check the `CMD` in your Dockerfile.
-
-Using `--env-from-secret` keeps the API key out of the application's visible configuration.
-
-### 5.6 Get the live URL
-
-```bash
-ibmcloud ce application get --name college-admission-rag --output url
-```
-
-### 5.7 Update after code changes
-
-```bash
-docker build -t de.icr.io/my-rag-ns/college-admission-rag:latest .
-docker push  de.icr.io/my-rag-ns/college-admission-rag:latest
-
-ibmcloud ce application update \
-  --name college-admission-rag \
-  --image de.icr.io/my-rag-ns/college-admission-rag:latest
-```
-
-### 5.8 View logs
-
-```bash
-ibmcloud ce application logs --name college-admission-rag --follow
-```
+**Render notes**
+- Free instances have 512 MB RAM and spin down after 15 minutes without traffic, so the next request is slow.
+- The embedding model may need more than 512 MB. If the service runs out of memory, use a larger instance.
+- The filesystem is ephemeral by default, so PDFs are re-ingested after restarts.
 
 ---
 
@@ -343,60 +189,55 @@ ibmcloud ce application logs --name college-admission-rag --follow
 
 | Variable | Default | Description |
 |---|---|---|
-| `WATSONX_API_KEY` | *(required)* | IBM Cloud API key |
-| `WATSONX_PROJECT_ID` | *(required)* | watsonx.ai project ID |
-| `WATSONX_URL` | `https://us-south.ml.cloud.ibm.com` | watsonx regional endpoint (must match your region) |
-| `GRANITE_MODEL_ID` | `ibm/granite-3-3-8b-instruct` | Granite model ID. Set it explicitly; availability varies by region |
-| `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Local sentence-transformer model |
-| `CHROMA_PERSIST_DIR` | `<backend>/chroma_db` | ChromaDB storage path |
-| `CHROMA_COLLECTION_NAME` | `college_admission_docs` | ChromaDB collection name |
-| `PDF_DATA_DIR` | `<project>/data` | Path to PDF source files |
-| `APP_ENV` | `development` | Set to `production` when deploying |
-| `LOG_LEVEL` | `INFO` | Logging verbosity |
-| `ADMIN_KEY` | *(empty)* | Protects `POST /api/ingest`. Required when `APP_ENV` is not `development` |
-| `CORS_ORIGINS` | `*` | Comma-separated allowed origins. Restrict in production |
-
-Settings are read once at startup, so **restart the server after editing `.env`**.
+| `WATSONX_API_KEY` | required | IBM Cloud API key |
+| `WATSONX_PROJECT_ID` | required | watsonx.ai project ID |
+| `WATSONX_URL` | `https://us-south.ml.cloud.ibm.com` | Regional endpoint |
+| `GRANITE_MODEL_ID` | `ibm/granite-3-3-8b-instruct` | Set explicitly |
+| `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Embedding model |
+| `CHROMA_PERSIST_DIR` | `<backend>/chroma_db` | Storage path |
+| `CHROMA_COLLECTION_NAME` | `college_admission_docs` | Collection name |
+| `PDF_DATA_DIR` | `<project>/data` | PDF folder |
+| `APP_ENV` | `development` | `production` when deployed |
+| `LOG_LEVEL` | `INFO` | Log verbosity |
+| `ADMIN_KEY` | empty | Protects `/api/ingest`; required outside development |
+| `CORS_ORIGINS` | `*` | Allowed origins; restrict in production |
 
 ---
 
 ## 7. Security
 
-- **Never commit `.env`** or an API key. Add both `.env` and `chroma_db/` to `.gitignore`. If a key is ever exposed, delete it in IBM Cloud (IAM → API keys) and create a new one.
-- In production, set `ADMIN_KEY`; without it `/api/ingest` is refused when `APP_ENV` is not `development`.
-- Set `CORS_ORIGINS` to your real domain(s) instead of `*`.
-- Store credentials in Code Engine secrets (`--env-from-secret`), not as plain `--env` values.
-- Error responses to the browser are generic; full details are only in the server logs.
-- Chat input is length-limited, and the frontend escapes all model output before rendering.
+- Never commit API keys. Revoke and replace any exposed key.
+- Store secrets in Render environment variables.
+- Set `ADMIN_KEY` and restrict `CORS_ORIGINS` to your domain.
+- Admin re-ingestion: `curl -X POST "https://YOUR_APP_URL/api/ingest?force=true" -H "X-API-Key: YOUR_ADMIN_KEY"`
+- Browser errors are generic, chat input is length-limited and model output is escaped.
 
 ---
 
 ## 8. Troubleshooting
 
-| Symptom | Likely cause and fix |
+| Symptom | Fix |
 |---|---|
-| Answer starts with `[MOCK – Granite not configured]` | `WATSONX_API_KEY` or `WATSONX_PROJECT_ID` is missing, or `.env` is not in `backend/`. Restart after fixing. |
-| `403 … not associated with a WML instance` | The project has no watsonx.ai Runtime service. In the project: **Manage → Services & integrations → Associate service**. Also check that the project, the instance and `WATSONX_URL` are in the same region. |
-| `401` / invalid API key | Wrong key, or the key belongs to a different IBM Cloud account. Create a new one. |
-| Model not found / not supported | The model ID isn't available in your region, or has been withdrawn. Pick an ID from Prompt Lab. |
-| `POST /api/chat … 501 Unsupported method` | The page is served by a static server (such as `python -m http.server`), not FastAPI. Open `http://localhost:8000`. |
-| `/static/app.js` or `style.css` returns 404 | `index.html` must reference `/static/style.css` and `/static/app.js`. |
-| Chat returns "Something went wrong" | The real error is in the server terminal (look for `Chat error` and the traceback). |
-| Cannot create a Lite watsonx.ai Runtime | Only one Lite instance is allowed per resource group. Reuse the existing instance, or check **Resource reclamations** for a deleted one. |
-| Answers ignore the PDFs or cut off mid-word | Delete `chroma_db/` and re-ingest after changing the chunker. |
-| Bot often says "I don't have that information" | Raise the distance threshold in `rag_agent.py`, or check that the PDFs contain extractable text (scanned PDFs need OCR). |
+| `[MOCK – Granite not configured]` | Add the API key and project ID, then restart |
+| `403 … not associated with a WML instance` | Associate a Runtime service; match regions |
+| `401` invalid API key | Create a new key in the correct account |
+| Model not supported | Choose a model available in your region |
+| `501 Unsupported method` | Open the page served by FastAPI |
+| `style.css` / `app.js` 404 | Reference them as `/static/...` |
+| "Something went wrong" | Check server or Render logs for `Chat error` |
+| Render reports no open port | Match `PORT` to the Dockerfile and bind to `0.0.0.0` |
+| Out of memory on Render | Use a larger instance |
+| Frequent "I don't have that information" | Raise the distance threshold or check PDF text |
 
 ---
 
 ## 9. Notes and limitations
 
-- **Mock mode:** if credentials are missing, the app returns the top retrieved passage prefixed with `[MOCK]`. If credentials are set but wrong, the app returns an error instead of silently mocking.
-- **ChromaDB on Code Engine:** the container filesystem is ephemeral. The default setup re-ingests the PDFs on each cold start. For larger or changing data, mount IBM Cloud Object Storage or use a managed vector database.
-- **Scanned PDFs:** text extraction needs real text in the PDF. Image-only PDFs need OCR first.
-- **Re-ingestion:** use `python ingest.py --force` or `POST /api/ingest?force=true`. A plain re-ingest does not remove stale chunks.
-- **Cold starts:** with `--min-scale 0` the first request after idle takes about 30 seconds (the embedding model loads). Use `--min-scale 1` to keep one instance warm.
-- **Scope:** answers are only as accurate as the source PDFs. Verify important details (fees, deadlines) with the admission office.
-
+- Mock mode applies only when credentials are missing; wrong credentials return an error.
+- Image-only PDFs need OCR before ingestion.
+- A plain re-ingest does not remove stale chunks; use `--force`.
+- Answers depend on the source PDFs and the model can make mistakes. Confirm fees and deadlines with the admission office.
 
 ## Contributors
+
 **Inzeera Z**
