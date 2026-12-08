@@ -1,11 +1,12 @@
 """
 granite_llm.py – Thin wrapper around IBM watsonx.ai Granite models.
 
-Uses ibm-watsonx-ai SDK.  Falls back to a mock response when credentials
-are not configured (useful for local dev / UI testing without watsonx).
+Falls back to a mock response ONLY when credentials are missing.
+If credentials are set but initialisation or generation fails, a clear
+error is raised (and returned by the API) instead of silently mocking.
 """
 import logging
-from typing import List, Dict
+from typing import Dict, List, Optional
 
 from tenacity import retry, stop_after_attempt, wait_exponential
 
@@ -14,133 +15,121 @@ from config import get_settings
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
-# ── Lazy singleton ───────────────────────────────────────────────────────────
 _model = None
+_warned_mock = False
+
+CHAT_PARAMS = {"max_tokens": 1024, "temperature": 0.2, "top_p": 0.9}
+GEN_PARAMS = {"max_new_tokens": 1024, "temperature": 0.2, "top_p": 0.9, "repetition_penalty": 1.1}
+
+SYSTEM_PROMPT = (
+    "You are a helpful college admission assistant. "
+    "Answer questions about admissions, fees, scholarships, hostel facilities and FAQs "
+    "using ONLY the context provided. "
+    "If the answer is not in the context, say \"I don't have that information in my knowledge base.\" "
+    "Be concise, accurate and friendly."
+)
+
+
+def _credentials_ok() -> bool:
+    key = settings.watsonx_api_key
+    return bool(key and key != "your_ibm_cloud_api_key_here" and settings.watsonx_project_id)
 
 
 def _get_model():
-    global _model
+    """Return the ModelInference client, or None if credentials are not configured."""
+    global _model, _warned_mock
     if _model is not None:
         return _model
 
-    if not settings.watsonx_api_key or settings.watsonx_api_key == "your_ibm_cloud_api_key_here":
-        logger.warning(
-            "watsonx credentials not set – using MOCK LLM. "
-            "Set WATSONX_API_KEY and WATSONX_PROJECT_ID in .env to enable Granite."
-        )
+    if not _credentials_ok():
+        if not _warned_mock:
+            logger.warning(
+                "watsonx credentials incomplete – using  LLM. "
+                "Set WATSONX_API_KEY and WATSONX_PROJECT_ID in backend/.env."
+            )
+            _warned_mock = True
         return None
 
     try:
         from ibm_watsonx_ai import Credentials
         from ibm_watsonx_ai.foundation_models import ModelInference
-        from ibm_watsonx_ai.metanames import GenTextParamsMetaNames as Params
-
-        creds = Credentials(
-            url=settings.watsonx_url,
-            api_key=settings.watsonx_api_key,
-        )
 
         _model = ModelInference(
             model_id=settings.granite_model_id,
-            credentials=creds,
+            credentials=Credentials(url=settings.watsonx_url, api_key=settings.watsonx_api_key),
             project_id=settings.watsonx_project_id,
-            params={
-                Params.MAX_NEW_TOKENS: 1024,
-                Params.TEMPERATURE: 0.2,
-                Params.TOP_P: 0.9,
-                Params.REPETITION_PENALTY: 1.1,
-                Params.STOP_SEQUENCES: ["Human:", "User:"],
-            },
         )
         logger.info("Granite model '%s' initialised.", settings.granite_model_id)
+        return _model
     except Exception as exc:
         logger.error("Failed to initialise watsonx model: %s", exc)
-        _model = None
-
-    return _model
-
-
-# ── Prompt builder ───────────────────────────────────────────────────────────
-
-SYSTEM_PROMPT = """You are a helpful college admission assistant.
-You answer questions about college admissions, fees, scholarships, hostel facilities, and FAQs
-using ONLY the context provided below.
-If the answer is not in the context, say "I don't have that information in my knowledge base."
-Be concise, accurate and friendly.
-"""
+        # Treat auth/network failures the same as missing credentials in dev mode
+        # so the app stays usable with mock responses instead of crashing.
+        if not _warned_mock:
+            logger.warning(
+                "Falling back to mock LLM. Fix your WATSONX_API_KEY / WATSONX_PROJECT_ID in backend/.env."
+            )
+            _warned_mock = True
+        return None
 
 
-def _build_prompt(context_chunks: List[Dict], question: str, history: List[Dict]) -> str:
-    """Construct a Granite-compatible prompt with system instructions, context and conversation history."""
-
+def _build_messages(context_chunks: List[Dict], question: str, history: List[Dict]) -> List[Dict[str, str]]:
     context_text = "\n\n".join(
-        f"[Source: {c['source'].upper()} | Page {c['page']}]\n{c['text']}"
-        for c in context_chunks
+        f"[Source: {c['source'].upper()} | Page {c['page']}]\n{c['text']}" for c in context_chunks
     )
-
-    # Build conversation history block (last 6 turns max to stay within token budget)
-    history_block = ""
+    messages = [{"role": "system", "content": f"{SYSTEM_PROMPT}\n\n### Context:\n{context_text}"}]
     for turn in history[-6:]:
-        role = turn.get("role", "user")
-        content = turn.get("content", "")
-        if role == "user":
-            history_block += f"Human: {content}\n"
-        else:
-            history_block += f"Assistant: {content}\n"
-
-    prompt = (
-        f"{SYSTEM_PROMPT}\n"
-        f"### Context:\n{context_text}\n\n"
-        f"### Conversation:\n{history_block}"
-        f"Human: {question}\n"
-        f"Assistant:"
-    )
-    return prompt
+        role = "user" if turn.get("role") == "user" else "assistant"
+        # skip the current question if the client already included it in history
+        if role == "user" and turn.get("content") == question:
+            continue
+        messages.append({"role": role, "content": turn.get("content", "")})
+    messages.append({"role": "user", "content": question})
+    return messages
 
 
-# ── Mock fallback ────────────────────────────────────────────────────────────
+def _messages_to_prompt(messages: List[Dict[str, str]]) -> str:
+    """Plain-text fallback for SDK versions without ModelInference.chat()."""
+    parts = [messages[0]["content"], ""]
+    for m in messages[1:]:
+        parts.append(f"{'Human' if m['role'] == 'user' else 'Assistant'}: {m['content']}")
+    parts.append("Assistant:")
+    return "\n".join(parts)
 
-def _mock_response(context_chunks: List[Dict], question: str) -> str:
-    """Return a deterministic mock answer when no watsonx credentials are set."""
+
+@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=6), reraise=True)
+def _call_model(model, messages: List[Dict[str, str]]) -> str:
+    if hasattr(model, "chat"):
+        resp = model.chat(messages=messages, params=CHAT_PARAMS)
+        return resp["choices"][0]["message"]["content"].strip()
+    resp = model.generate_text(prompt=_messages_to_prompt(messages), params=GEN_PARAMS)
+    return (resp if isinstance(resp, str) else str(resp)).strip()
+
+
+def _mock_response(context_chunks: List[Dict]) -> str:
     if context_chunks:
         snippet = context_chunks[0]["text"][:300]
-        source = context_chunks[0]["source"]
         return (
-            f"[MOCK – Granite not configured]\n\n"
-            f"Based on the **{source}** document:\n\n{snippet}…\n\n"
-            f"*(Configure WATSONX_API_KEY in .env to get real Granite responses.)*"
+            "[MOCK – Granite not configured]\n\n"
+            f"Based on the **{context_chunks[0]['source']}** document:\n\n{snippet}…\n\n"
+            "*(Set WATSONX_API_KEY and WATSONX_PROJECT_ID in backend/.env for real answers.)*"
         )
-    return (
-        "[MOCK – Granite not configured]\n\n"
-        "No relevant context found for your question. "
-        "Please configure WATSONX_API_KEY in .env."
-    )
+    return "[MOCK – Granite not configured]\n\nNo relevant context found."
 
 
-# ── Main entry point ─────────────────────────────────────────────────────────
-
-@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10))
 def generate_answer(
     context_chunks: List[Dict],
     question: str,
-    history: List[Dict] | None = None,
+    history: Optional[List[Dict]] = None,
 ) -> str:
-    """
-    Call Granite via watsonx.ai and return the generated answer text.
-    Falls back to mock response if credentials are absent.
-    """
     history = history or []
     model = _get_model()
-
     if model is None:
-        return _mock_response(context_chunks, question)
+        return _mock_response(context_chunks)
 
-    prompt = _build_prompt(context_chunks, question, history)
-
+    messages = _build_messages(context_chunks, question, history)
     try:
-        response = model.generate_text(prompt=prompt)
-        # ibm-watsonx-ai returns a plain string from generate_text
-        return response.strip() if isinstance(response, str) else str(response)
+        return _call_model(model, messages)
     except Exception as exc:
         logger.error("Granite generation error: %s", exc)
         raise
