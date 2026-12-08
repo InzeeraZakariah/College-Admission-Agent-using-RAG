@@ -61,7 +61,7 @@ def _startup_work() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Application startup…")
-    await asyncio.to_thread(_startup_work)   # don't block the event loop
+    asyncio.create_task(asyncio.to_thread(_startup_work))
     yield
     logger.info("Application shutdown.")
 
