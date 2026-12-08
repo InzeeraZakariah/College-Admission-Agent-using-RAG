@@ -396,3 +396,7 @@ Settings are read once at startup, so **restart the server after editing `.env`*
 - **Re-ingestion:** use `python ingest.py --force` or `POST /api/ingest?force=true`. A plain re-ingest does not remove stale chunks.
 - **Cold starts:** with `--min-scale 0` the first request after idle takes about 30 seconds (the embedding model loads). Use `--min-scale 1` to keep one instance warm.
 - **Scope:** answers are only as accurate as the source PDFs. Verify important details (fees, deadlines) with the admission office.
+
+
+## Contributors
+**Inzeera Z**
